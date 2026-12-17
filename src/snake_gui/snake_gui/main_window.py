@@ -5,6 +5,7 @@ from PyQt5.QtWidgets import (
     QApplication,
     QDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QMainWindow,
@@ -68,11 +69,6 @@ QPushButton#primary {{
     border-color: #22d3ee;
 }}
 QPushButton#primary:hover {{ background: #0e7490; }}
-QPushButton#yellow {{
-    background: #713f12;
-    color: #fde68a;
-    border-color: #f59e0b;
-}}
 QPushButton#danger {{
     background: #7f1d1d;
     color: #fee2e2;
@@ -130,13 +126,13 @@ class EmergencyDialog(QDialog):
     banner.setAlignment(Qt.AlignCenter)
     layout.addWidget(banner)
 
-    title = QLabel("EMERGENCY STOP")
+    title = QLabel("非常停止")
     title.setAlignment(Qt.AlignCenter)
     title.setStyleSheet("font-size: 24px; font-weight: 900;")
     layout.addWidget(title)
 
     msg = QLabel(
-        "C2E送信ノードへ非常停止指令（Enable=0, DC Duty=0）を送信中です。\n"
+        "C2E送信ノードへ非常停止指令（有効=0、DCデューティ=0）を送信中です。\n"
         "安全を確認してから非常停止を解除してください。"
     )
     msg.setWordWrap(True)
@@ -173,7 +169,7 @@ class MainWindow(QMainWindow):
 
   def __init__(self):
     super().__init__()
-    self.setWindowTitle("廃炉ロボコン | 統合操作GUI")
+    self.setWindowTitle("Daijya | 統合操作GUI")
     self.resize(1280, 860)
     self.setMinimumSize(960, 680)
     self.remaining_seconds = 10 * 60
@@ -194,18 +190,28 @@ class MainWindow(QMainWindow):
 
     # ---- Header -------------------------------------------------
     header = QHBoxLayout()
-    title = QLabel("▣  廃炉ロボコン  |  ROBOT CONTROL CONSOLE")
+    title = QLabel("▣  Daijya  |  統合ロボット操作盤")
     title.setStyleSheet("font-size: 18px; font-weight: 900;")
     header.addWidget(title)
     header.addStretch()
 
-    self.connection_label = QLabel("● C2E / OFFLINE")
+    self.connection_label = QLabel("● C2E / 未接続")
     self.connection_label.setStyleSheet(
         "color: #fbbf24; font-weight: 800; letter-spacing: 1px;"
     )
     header.addWidget(self.connection_label)
 
-    self.clock_label = QLabel("残り 10:00")
+    self.joy_status_label = QLabel("● ゲームパッド / 未受信")
+    self.joy_status_label.setFixedWidth(164)
+    self.joy_status_label.setStyleSheet("color: #ef4444; font-weight: 800;")
+    header.addWidget(self.joy_status_label)
+
+    self.lidar_status_label = QLabel("● LiDAR / 未受信")
+    self.lidar_status_label.setFixedWidth(120)
+    self.lidar_status_label.setStyleSheet("color: #ef4444; font-weight: 800;")
+    header.addWidget(self.lidar_status_label)
+
+    self.clock_label = QLabel("残り時間 10:00")
     self.clock_label.setAlignment(Qt.AlignCenter)
     self.clock_label.setFixedWidth(150)
     self.update_clock()
@@ -217,7 +223,7 @@ class MainWindow(QMainWindow):
     media_row.setSpacing(GAP)
 
     camera, camera_l = panel(
-      "カメラ映像（IMX662 Starvis2 × 2台）", QSizePolicy.Expanding
+      "カメラ映像（IMX662 Starvis2・2台）", QSizePolicy.Expanding
     )
     self.camera_view = CameraView(
       cam1_source=(
@@ -233,14 +239,46 @@ class MainWindow(QMainWindow):
     camera_l.addWidget(self.camera_view, 1)
     media_row.addWidget(camera, 2)
 
-    lidar, lidar_l = panel("Livox MID-360・点群 / CAN", QSizePolicy.Expanding)
-    self.lidar_view = self.placeholder("LIVOX MID-360\nWAITING FOR POINT CLOUD")
-    lidar_l.addWidget(self.lidar_view, 1)
-    self.lidar_info = QLabel("PointCloud2: /livox/lidar // WAITING")
+    lidar, lidar_l = panel("Livox MID-360・点群 / CAN状態", QSizePolicy.Expanding)
+    lidar_content = QHBoxLayout()
+    self.lidar_view = self.placeholder("Daijya / MID-360\n点群受信待ち")
+    self.lidar_view.setMinimumSize(140, 120)
+    lidar_content.addWidget(self.lidar_view, 1)
+
+    module_grid = QGridLayout()
+    module_grid.setHorizontalSpacing(5)
+    module_grid.setVerticalSpacing(4)
+    for column, heading in enumerate(
+      ("機体", "有効", "PWM角", "STS角", "DC出力")
+    ):
+      label = QLabel(heading)
+      label.setObjectName("muted")
+      label.setStyleSheet("font-size: 10px; font-weight: 700;")
+      module_grid.addWidget(label, 0, column)
+
+    self.module_cells = []
+    for module_index in range(5):
+      row = module_index + 1
+      module_label = QLabel(f"M{row} / 0x10{row}")
+      enable_label = QLabel("--")
+      pwm_label = QLabel("---")
+      sts_label = QLabel("----")
+      dc_label = QLabel("--")
+      for column, label in enumerate(
+          (module_label, enable_label, pwm_label, sts_label, dc_label)
+      ):
+        label.setStyleSheet("font-size: 10px;")
+        module_grid.addWidget(label, row, column)
+      self.module_cells.append(
+          (enable_label, pwm_label, sts_label, dc_label)
+      )
+    lidar_content.addLayout(module_grid, 1)
+    lidar_l.addLayout(lidar_content, 1)
+    self.lidar_info = QLabel("点群: /livox/lidar / 受信待ち")
     self.lidar_info.setObjectName("muted")
     self.lidar_info.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
     lidar_l.addWidget(self.lidar_info)
-    self.can_info = QLabel("CAN Snapshot: WAITING")
+    self.can_info = QLabel("CANスナップショット: 受信待ち")
     self.can_info.setObjectName("muted")
     self.can_info.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
     lidar_l.addWidget(self.can_info)
@@ -318,18 +356,14 @@ class MainWindow(QMainWindow):
     self.start_btn.clicked.connect(self.toggle_timer)
     self.reset_timer_btn = QPushButton("タイマーリセット")
     self.reset_timer_btn.clicked.connect(self.reset_timer)
-    self.light_btn = QPushButton("ライト OFF")
-    self.light_btn.setObjectName("yellow")
-    self.light_on = False
-    self.light_btn.clicked.connect(self.toggle_light)
-    for b in (self.start_btn, self.reset_timer_btn, self.light_btn):
+    for b in (self.start_btn, self.reset_timer_btn):
       b.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
       buttons.addWidget(b, 1)
     ops_l.addLayout(buttons)
     main.addWidget(ops, 0)
 
     # ---- 非常停止 ------------------------------------------------
-    self.emergency_btn = QPushButton("非常停止（EMERGENCY STOP）")
+    self.emergency_btn = QPushButton("非常停止")
     self.emergency_btn.setObjectName("danger")
     self.emergency_btn.clicked.connect(self.show_emergency)
     main.addWidget(self.emergency_btn, 0)
@@ -353,6 +387,8 @@ class MainWindow(QMainWindow):
     self.ros.attitude_updated.connect(self.on_attitude_updated)
     self.ros.snapshot_received.connect(self.on_snapshot_received)
     self.ros.lidar_image_ready.connect(self.on_lidar_updated)
+    self.ros.joy_status_updated.connect(self.on_joy_status)
+    self.ros.lidar_status_updated.connect(self.on_lidar_status)
     self.ros.start()
 
     self.countdown = QTimer(self)
@@ -366,13 +402,13 @@ class MainWindow(QMainWindow):
     if online != self.c2e_online:
       self.c2e_online = online
       if online:
-        self.connection_label.setText("● C2E / ONLINE (192.168.1.107)")
+        self.connection_label.setText("● C2E / 接続中 (192.168.1.107)")
         self.connection_label.setStyleSheet(
             "color: #4ade80; font-weight: 800; letter-spacing: 1px;"
         )
         self.log("C2EマイコンとのUDP通信が確立されました。")
       else:
-        self.connection_label.setText("● C2E / OFFLINE")
+        self.connection_label.setText("● C2E / 未接続")
         self.connection_label.setStyleSheet(
             "color: #ef4444; font-weight: 800; letter-spacing: 1px;"
         )
@@ -387,11 +423,69 @@ class MainWindow(QMainWindow):
     )
 
   def on_snapshot_received(self, data: bytes):
-    # 46バイトのCAN Snapshotから先頭バイトやID情報を簡易表示
-    hex_preview = " ".join(f"{b:02X}" for b in data[:12])
-    self.can_info.setText(
-      f"CAN Snapshot: ACTIVE (46B) // {hex_preview} ..."
+    # Snapshotは0x02の後に [1-byte ID, 8-byte CAN data] が5件並ぶ形式。
+    if len(data) != 46 or data[0] != 0x02:
+      self.can_info.setText("CANスナップショット: ヘッダーまたは長さが不正")
+      self.clear_module_values()
+      return
+
+    module_values = []
+    for module_index in range(5):
+      record_offset = 1 + module_index * 9
+      record_id = data[record_offset]
+      if record_id != module_index + 1:
+        self.can_info.setText("CANスナップショット: モジュール番号が不一致")
+        self.clear_module_values()
+        return
+
+      payload = data[record_offset + 1 : record_offset + 9]
+      enable, pwm, sts_low, sts_high, dc_direction, dc_duty = payload[:6]
+      sts_angle = sts_low | (sts_high << 8)
+      if enable not in (0, 1) or pwm > 180 or sts_angle > 4095 or \
+          dc_direction not in (0, 1) or dc_duty > 100:
+        self.can_info.setText("CANスナップショット: モジュール値が不正")
+        self.clear_module_values()
+        return
+      module_values.append((enable, pwm, sts_angle, dc_direction, dc_duty))
+
+    for cells, values in zip(self.module_cells, module_values):
+      enable, pwm, sts_angle, dc_direction, dc_duty = values
+      enable_label, pwm_label, sts_label, dc_label = cells
+      enable_label.setText("有効" if enable else "無効")
+      enable_label.setStyleSheet(
+          "color: #4ade80; font-size: 10px; font-weight: 800;"
+          if enable else "color: #748094; font-size: 10px; font-weight: 800;"
+      )
+      pwm_label.setText(f"{pwm}°")
+      sts_label.setText(str(sts_angle))
+      dc_label.setText(f"{'正転' if dc_direction else '逆転'} {dc_duty}%")
+    self.can_info.setText("CANスナップショット: 受信中 / ID 0x101〜0x105")
+
+  def clear_module_values(self):
+    for enable_label, pwm_label, sts_label, dc_label in self.module_cells:
+      enable_label.setText("--")
+      enable_label.setStyleSheet("color: #748094; font-size: 10px;")
+      pwm_label.setText("---")
+      sts_label.setText("----")
+      dc_label.setText("--")
+
+  def on_joy_status(self, online: bool):
+    state = "受信中" if online else "未受信"
+    color = "#4ade80" if online else "#ef4444"
+    self.joy_status_label.setText(f"● ゲームパッド / {state}")
+    self.joy_status_label.setStyleSheet(
+        f"color: {color}; font-weight: 800;"
     )
+
+  def on_lidar_status(self, online: bool):
+    state = "受信中" if online else "未受信"
+    color = "#4ade80" if online else "#ef4444"
+    self.lidar_status_label.setText(f"● LiDAR / {state}")
+    self.lidar_status_label.setStyleSheet(
+        f"color: {color}; font-weight: 800;"
+    )
+    if not online:
+      self.lidar_info.setText("点群: /livox/lidar / 未受信")
 
   # ---- 部品 -----------------------------------------------------
   def placeholder(self, text):
@@ -469,18 +563,12 @@ class MainWindow(QMainWindow):
 
   def update_clock(self):
     minutes, seconds = divmod(self.remaining_seconds, 60)
-    self.clock_label.setText(f"残り {minutes:02d}:{seconds:02d}")
+    self.clock_label.setText(f"残り時間 {minutes:02d}:{seconds:02d}")
     bg = "#b91c1c" if self.remaining_seconds <= 30 else "#7f1d1d"
     self.clock_label.setStyleSheet(
         f"background: {bg}; color: white; font-size: 20px; "
         "font-weight: 900; padding: 7px 12px; border-radius: 6px;"
     )
-
-  def toggle_light(self):
-    self.light_on = not self.light_on
-    self.light_btn.setText("ライト ON" if self.light_on else "ライト OFF")
-    self.ros.send_light(self.light_on)
-    self.log(f"ライト指令を {'ON' if self.light_on else 'OFF'} で送信しました。")
 
   def advance_step(self):
     self.sequence_step = (self.sequence_step + 1) % 7
@@ -518,7 +606,7 @@ class MainWindow(QMainWindow):
     )
     self.lidar_view.setPixmap(scaled)
     self.lidar_info.setText(
-      f"Livox MID-360 ACTIVE // {num_pts} points (±6 m top-down)"
+      f"Livox MID-360 / 受信中: {num_pts}点 (上面表示・±6 m)"
     )
 
 

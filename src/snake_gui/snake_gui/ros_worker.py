@@ -1,9 +1,10 @@
 import math
+import time
 import numpy as np
 from PyQt5.QtCore import QThread, pyqtSignal as Signal
 from PyQt5.QtGui import QImage
 import rclpy
-from sensor_msgs.msg import Imu, PointCloud2
+from sensor_msgs.msg import Imu, Joy, PointCloud2
 from sensor_msgs_py import point_cloud2
 from std_msgs.msg import Bool, Int32, String, UInt8MultiArray
 
@@ -32,6 +33,8 @@ class RosBridgeWorker(QThread):
   attitude_updated = Signal(float, float, float)
   snapshot_received = Signal(bytes)
   lidar_image_ready = Signal(QImage, int)  # (俯瞰マップ画像, 点数)
+  joy_status_updated = Signal(bool)
+  lidar_status_updated = Signal(bool)
   log_received = Signal(str)
 
   def __init__(self):
@@ -45,7 +48,6 @@ class RosBridgeWorker(QThread):
         Bool, "/robot/emergency_stop", 10
     )
     self.pub_mode = self.node.create_publisher(String, "/robot/drive_mode", 10)
-    self.pub_light = self.node.create_publisher(Bool, "/robot/light_cmd", 10)
     self.pub_seq = self.node.create_publisher(Int32, "/robot/sequence_cmd", 10)
 
     # ROS 2 -> GUI Subscribers
@@ -55,6 +57,7 @@ class RosBridgeWorker(QThread):
     self.node.create_subscription(
         UInt8MultiArray, "/c2e/can_snapshot", self._on_snapshot, 10
     )
+    self.node.create_subscription(Joy, "/joy", self._on_joy, 10)
     # Livox Mid-360 内蔵IMU & 点群
     self.node.create_subscription(Imu, "/livox/imu", self._on_imu, 10)
     self.node.create_subscription(
@@ -62,6 +65,11 @@ class RosBridgeWorker(QThread):
     )
 
     self._lidar_frame_count = 0
+    self._last_joy_time = None
+    self._last_lidar_time = None
+    self._joy_online = False
+    self._lidar_online = False
+    self.node.create_timer(0.1, self._publish_sensor_status)
 
   def run(self):
     rclpy.spin(self.node)
@@ -71,9 +79,6 @@ class RosBridgeWorker(QThread):
 
   def send_mode(self, mode_str: str):
     self.pub_mode.publish(String(data=mode_str))
-
-  def send_light(self, on: bool):
-    self.pub_light.publish(Bool(data=on))
 
   def send_sequence_step(self, step: int):
     self.pub_seq.publish(Int32(data=step))
@@ -93,7 +98,26 @@ class RosBridgeWorker(QThread):
   def _on_snapshot(self, msg: UInt8MultiArray):
     self.snapshot_received.emit(bytes(msg.data))
 
+  def _on_joy(self, msg: Joy):
+    self._last_joy_time = time.monotonic()
+
+  def _publish_sensor_status(self):
+    now = time.monotonic()
+    joy_online = (
+      self._last_joy_time is not None and now - self._last_joy_time < 0.25
+    )
+    lidar_online = (
+        self._last_lidar_time is not None and now - self._last_lidar_time < 1.0
+    )
+    if joy_online != self._joy_online:
+      self._joy_online = joy_online
+      self.joy_status_updated.emit(joy_online)
+    if lidar_online != self._lidar_online:
+      self._lidar_online = lidar_online
+      self.lidar_status_updated.emit(lidar_online)
+
   def _on_lidar(self, msg: PointCloud2):
+    self._last_lidar_time = time.monotonic()
     # GUI負荷を下げるため 3フレームに1回描画
     self._lidar_frame_count += 1
     if self._lidar_frame_count % 3 != 0:

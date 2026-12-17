@@ -117,7 +117,7 @@ class SingleCameraPane(QFrame):
     layout.addLayout(top)
 
     # 中央：映像表示エリア
-    self.video_label = QLabel(f"{title}\nNO SIGNAL")
+    self.video_label = QLabel(f"{title}\n映像未受信")
     self.video_label.setAlignment(Qt.AlignCenter)
     self.video_label.setMinimumSize(160, 120)
     self.video_label.setSizePolicy(
@@ -181,8 +181,8 @@ class CameraView(QWidget):
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(6)
 
-    self.cam1 = SingleCameraPane("CAM 1（前方）", cam1_source)
-    self.cam2 = SingleCameraPane("CAM 2（俯瞰/作業）", cam2_source)
+    self.cam1 = SingleCameraPane("カメラ1（前方）", cam1_source)
+    self.cam2 = SingleCameraPane("カメラ2（俯瞰・作業）", cam2_source)
 
     self.cam1.message.connect(self.message.emit)
     self.cam2.message.connect(self.message.emit)
